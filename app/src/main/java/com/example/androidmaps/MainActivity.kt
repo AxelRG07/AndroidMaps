@@ -123,3 +123,39 @@ suspend fun getLatLngFromAddress(context: Context, address: String): LatLng? {
         }
     }
 }
+
+
+suspend fun fetchRoute(start: LatLng, end: LatLng, onRouteFetched: (List<LatLng>) -> Unit) {
+    val retrofit = Retrofit.Builder()
+        .baseUrl("https://api.openrouteservice.org/")
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+
+    val api = retrofit.create(OpenRouteAPI::class.java)
+    val apiKey = "eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6ImY3Yjg1NmRhY2QxYTRkM2NhNGU5MWU1YzQwMWJiOGZiIiwiaCI6Im11cm11cjY0In0="
+
+    try {
+        val startStr = "${start.longitude},${start.latitude}"
+        val endStr = "${end.longitude},${end.latitude}"
+
+        Log.d("MapDebug", "Pidiendo ruta desde: $startStr hasta $endStr")
+
+        val response = api.getRoute(apiKey, startStr, endStr)
+
+        if (response.features != null && response.features.isNotEmpty()) {
+            val rawCoordinates = response.features[0].geometry.coordinates
+
+            val routePoints = rawCoordinates.map { coord ->
+                LatLng(coord[1], coord[0])
+            }
+
+            Log.d("MapDebug", "exito Puntos listos para dibujar: ${routePoints.size}")
+
+            onRouteFetched(routePoints)
+        } else {
+            Log.w("MapDebug", "La API respondió pero no encontró un camino válido.")
+        }
+    } catch (e: Exception) {
+        Log.e("MapDebug", "Error en la petición: ${e.message}", e)
+    }
+}
