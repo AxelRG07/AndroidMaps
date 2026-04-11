@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AndroidMapsTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-
+                    MapScreen()
                 }
             }
         }
@@ -124,7 +124,6 @@ suspend fun getLatLngFromAddress(context: Context, address: String): LatLng? {
     }
 }
 
-
 suspend fun fetchRoute(start: LatLng, end: LatLng, onRouteFetched: (List<LatLng>) -> Unit) {
     val retrofit = Retrofit.Builder()
         .baseUrl("https://api.openrouteservice.org/")
@@ -157,5 +156,161 @@ suspend fun fetchRoute(start: LatLng, end: LatLng, onRouteFetched: (List<LatLng>
         }
     } catch (e: Exception) {
         Log.e("MapDebug", "Error en la petición: ${e.message}", e)
+    }
+}
+
+@Composable
+fun ConfigHomeDialog(
+    onDismiss: () -> Unit,
+    onHomeUpdated: (LatLng) -> Unit,
+    context: Context
+) {
+    var addressText by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Configurar Dirección de Casa") },
+        text = {
+            Column {
+                Text("Ingresa tu dirección completa con ciudad y estado para mayor precisión.")
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = addressText,
+                    onValueChange = { addressText = it },
+                    label = { Text("Ej: Calle Falsa 123, CDMX") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (addressText.isNotBlank()) {
+                        isLoading = true
+                        errorMessage = null
+                        coroutineScope.launch {
+                            val newLocation = getLatLngFromAddress(context, addressText)
+                            isLoading = false
+                            if (newLocation != null) {
+                                onHomeUpdated(newLocation)
+                                onDismiss()
+                            } else {
+                                errorMessage = "No se pudo encontrar la dirección. Sé más específico."
+                            }
+                        }
+                    }
+                },
+                enabled = !isLoading
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Text("Guardar y Trazar Ruta")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isLoading) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun MapScreen() {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    var showDialog by remember { mutableStateOf(false) }
+
+    var homeLocation by remember { mutableStateOf(LatLng(20.1234, -101.1234)) }
+
+    var currentLocation by remember { mutableStateOf<LatLng?>(null) }
+    var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var hasLocationPermission by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        hasLocationPermission = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (hasLocationPermission) {
+            getCurrentLocation(context) { location ->
+                currentLocation = LatLng(location.latitude, location.longitude)
+                coroutineScope.launch {
+                    fetchRoute(currentLocation!!, homeLocation) { points ->
+                        routePoints = points
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        permissionLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ))
+    }
+
+    val cameraPositionState = rememberCameraPositionState {
+        position = CameraPosition.fromLatLngZoom(homeLocation, 12f)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Button(
+            onClick = { showDialog = true },
+            modifier = Modifier.padding(16.dp).fillMaxWidth()
+        ) {
+            Text("Configurar Dirección de Casa")
+        }
+
+        if (showDialog) {
+            ConfigHomeDialog(
+                context = context,
+                onDismiss = { showDialog = false },
+                onHomeUpdated = { newLatLng ->
+                    homeLocation = newLatLng
+                    if (currentLocation != null) {
+                        coroutineScope.launch {
+                            fetchRoute(currentLocation!!, homeLocation) { points ->
+                                routePoints = points
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        GoogleMap(
+            modifier = Modifier.fillMaxSize(),
+            cameraPositionState = cameraPositionState,
+            properties = MapProperties(isMyLocationEnabled = hasLocationPermission)
+        ) {
+            Marker(
+                state = MarkerState(position = homeLocation),
+                title = "Mi Casa"
+            )
+
+            if (routePoints.isNotEmpty()) {
+                Polyline(
+                    points = routePoints,
+                    color = androidx.compose.ui.graphics.Color.Blue,
+                    width = 12f
+                )
+            }
+        }
     }
 }
